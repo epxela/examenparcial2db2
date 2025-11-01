@@ -117,3 +117,115 @@ RETURN grupo.nombre AS grupos_asociados
 - `[:ASOCIADO_A {periodo_academico}]`
 - `[:RECOMIENDA {puntuacion, comentario, fecha}]`
 
+
+# Parte B – Redis
+
+## 1. Tres claves Redis para ConnectU
+
+### **Clave 1: `session:user:12345`** - **HASH**
+```redis
+HSET session:user:12345 
+     "user_id" "12345"
+     "username" "juan.perez"
+     "last_activity" "2024-03-15T10:30:00Z"
+     "online_status" "active"
+     "current_course" "BD101"
+```
+**Propósito**: Almacenar información de sesión del usuario con múltiples campos.
+
+### **Clave 2: `notifications:user:12345`** - **LIST**
+```redis
+LPUSH notifications:user:12345 
+      "María te siguió" 
+      "Nuevo mensaje en Grupo BD" 
+      "Carlos García fue recomendado"
+```
+**Propósito**: Cola de notificaciones del usuario, donde las más recientes aparecen primero.
+
+### **Clave 3: `trending:groups`** - **SORTED SET**
+```redis
+ZADD trending:groups 
+     150 "grupo_bd_avanzado"
+     89 "grupo_ia_machine_learning" 
+     76 "grupo_algoritmos"
+```
+**Propósito**: Ranking de grupos más populares con scores de actividad/miembros.
+
+## 2. Almacenamiento y Recuperación
+
+### **a) Últimos 5 cursos visitados por un estudiante**
+
+**Almacenar:**
+```redis
+# Agregar nuevo curso visitado al inicio de la lista
+LPUSH courses:visited:user:12345 "BD102"
+LPUSH courses:visited:user:12345 "IA201"
+LPUSH courses:visited:user:12345 "ALG301"
+
+# Mantener solo los últimos 5
+LTRIM courses:visited:user:12345 0 4
+```
+
+**Recuperar:**
+```redis
+# Obtener los últimos 5 cursos visitados
+LRANGE courses:visited:user:12345 0 4
+
+# Resultado: ["ALG301", "IA201", "BD102", "PROG101", "MAT201"]
+```
+
+### **b) Los 3 grupos más populares del momento**
+
+**Almacenar/Actualizar:**
+```redis
+# Incrementar popularidad cuando alguien se une o interactúa
+ZINCRBY trending:groups 1 "grupo_bd_avanzado"
+ZINCRBY trending:groups 1 "grupo_ia_machine_learning"
+
+# Establecer score directo basado en métricas
+ZADD trending:groups 156 "grupo_bd_avanzado" 92 "grupo_ia_machine_learning"
+```
+
+**Recuperar:**
+```redis
+# Obtener top 3 grupos más populares (mayor score primero)
+ZREVRANGE trending:groups 0 2 WITHSCORES
+
+# Resultado: 
+# 1) "grupo_bd_avanzado" 2) "156"
+# 3) "grupo_ia_machine_learning" 4) "92" 
+# 5) "grupo_algoritmos" 6) "76"
+```
+
+## 3. ¿Por qué Redis es útil junto con Neo4j?
+
+### **Complementariedad de funciones:**
+
+**Redis (Datos temporales y cache):**
+- **Velocidad extrema**: Acceso en microsegundos para datos frecuentes
+- **Sesiones de usuario**: Login, preferencias, estado online
+- **Cache de consultas**: Resultados de búsquedas populares de Neo4j
+- **Métricas en tiempo real**: Contadores, rankings, actividad reciente
+- **Datos volátiles**: Notificaciones, carritos de cursos, vistas temporales
+
+**Neo4j (Relaciones persistentes):**
+- **Relaciones complejas**: Redes de seguimiento, recomendaciones
+- **Consultas analíticas**: "Amigos de amigos", caminos más cortos
+- **Persistencia**: Datos principales que deben conservarse
+- **Consultas complejas**: Algoritmos de grafos, análisis de comunidades
+
+### **Arquitectura híbrida ideal:**
+```
+Usuario → Redis (cache/sesión) → Neo4j (consulta principal) → Redis (cache resultado)
+```
+
+**Ejemplo práctico:**
+1. Usuario busca "grupos de BD" → Redis verifica cache
+2. Si no existe → Neo4j ejecuta consulta compleja de recomendaciones
+3. Resultado se guarda en Redis por 10 minutos
+4. Métricas de búsqueda se actualizan en Redis en tiempo real
+
+**Beneficios combinados:**
+- **Performance**: Lo mejor de ambos mundos
+- **Escalabilidad**: Redis maneja picos de tráfico
+- **Funcionalidad**: Neo4j para lógica compleja, Redis para UX rápida
